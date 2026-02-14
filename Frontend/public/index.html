@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SIRE - Voice AI</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; color: #333; }
+    .app { max-width: 800px; margin: 0 auto; padding: 2rem; }
+    h1 { text-align: center; margin-bottom: 2rem; color: #1a73e8; }
+    .controls { display: flex; gap: 1rem; justify-content: center; margin-bottom: 2rem; }
+    button { padding: 0.75rem 1.5rem; border: none; border-radius: 8px; cursor: pointer; font-size: 1rem; font-weight: 600; transition: background 0.2s; }
+    .primary { background: #1a73e8; color: white; }
+    .primary:hover { background: #1557b0; }
+    .danger { background: #d93025; color: white; }
+    .danger:hover { background: #b3261e; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { text-align: center; padding: 1rem; margin-bottom: 1rem; border-radius: 8px; font-weight: 600; }
+    .connected { background: #e6f4ea; color: #137333; }
+    .disconnected { background: #fce8e6; color: #c5221f; }
+    .recording { background: #e8f0fe; color: #1a73e8; }
+    .card { background: white; border-radius: 12px; padding: 1.5rem; margin-bottom: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+    .card h2 { margin-bottom: 1rem; font-size: 1.1rem; }
+    .result { padding: 0.5rem; border-bottom: 1px solid #eee; }
+    .partial { color: #666; font-style: italic; }
+    .final { color: #333; font-weight: 500; }
+    .entity-tag { display: inline-block; padding: 0.25rem 0.75rem; margin: 0.25rem; border-radius: 16px; font-size: 0.85rem; font-weight: 500; background: #e8f0fe; color: #1a73e8; }
+    .placeholder { color: #999; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>SIRE Voice AI</h1>
+    <div id="status" class="status disconnected">Disconnected</div>
+    <div id="error"></div>
+    <div class="controls">
+      <button id="connectBtn" class="primary" onclick="connect()">Connect to Backend</button>
+      <button id="recordBtn" class="primary" onclick="toggleRecording()" disabled>Start Recording</button>
+    </div>
+    <div class="card">
+      <h2>Transcription</h2>
+      <div id="transcription"><p class="placeholder">Connect and start recording to see transcriptions...</p></div>
+    </div>
+    <div class="card" id="nluCard" style="display:none">
+      <h2>NLU Results</h2>
+      <div id="nluResults"></div>
+    </div>
+  </div>
+
+  <script>
+    let ws = null;
+    let recording = false;
+    let mediaRecorder = null;
+    let sessionId = null;
+
+    function updateStatus(text, cls) {
+      const el = document.getElementById('status');
+      el.textContent = text;
+      el.className = 'status ' + cls;
+    }
+
+    function showError(msg) {
+      const el = document.getElementById('error');
+      if (msg) {
+        el.innerHTML = '<div class="status disconnected">' + msg + '</div>';
+      } else {
+        el.innerHTML = '';
+      }
+    }
+
+    function connect() {
+      try {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(proto + '//' + location.host + '/voiceHub');
+
+        ws.onopen = () => {
+          updateStatus('Connected', 'connected');
+          document.getElementById('connectBtn').disabled = true;
+          document.getElementById('recordBtn').disabled = false;
+          showError(null);
+          // Register client
+          ws.send(JSON.stringify({ type: 'RegisterClient' }));
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'PartialResult') {
+              showPartialResult(data.text);
+            } else if (data.type === 'FinalResult') {
+              showFinalResult(data.text);
+            } else if (data.type === 'NLUResult') {
+              showNLUResult(data.result);
+            }
+          } catch (e) { console.warn('Parse error:', e); }
+        };
+
+        ws.onclose = () => {
+          updateStatus('Disconnected', 'disconnected');
+          document.getElementById('connectBtn').disabled = false;
+          document.getElementById('recordBtn').disabled = true;
+          recording = false;
+        };
+
+        ws.onerror = () => {
+          showError('WebSocket connection failed. Make sure the Backend is running.');
+        };
+      } catch (e) {
+        showError('Connection error: ' + e.message);
+      }
+    }
+
+    async function toggleRecording() {
+      if (recording) {
+        stopRecording();
+      } else {
+        await startRecording();
+      }
+    }
+
+    async function startRecording() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        sessionId = 'session-' + Date.now();
+
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'StartSession', sessionId }));
+        }
+
+        mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data.size > 0 && ws && ws.readyState === WebSocket.OPEN) {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const base64 = reader.result.split(',')[1];
+              ws.send(JSON.stringify({ type: 'SendAudio', sessionId, audioData: base64 }));
+            };
+            reader.readAsDataURL(event.data);
+          }
+        };
+
+        mediaRecorder.start(100);
+        recording = true;
+        document.getElementById('recordBtn').textContent = 'Stop Recording';
+        document.getElementById('recordBtn').className = 'danger';
+        updateStatus('Recording...', 'recording');
+        document.getElementById('transcription').innerHTML = '';
+      } catch (e) {
+        showError('Microphone access failed: ' + e.message);
+      }
+    }
+
+    function stopRecording() {
+      if (mediaRecorder) {
+        mediaRecorder.stop();
+        mediaRecorder.stream.getTracks().forEach(t => t.stop());
+        mediaRecorder = null;
+      }
+      if (ws && ws.readyState === WebSocket.OPEN && sessionId) {
+        ws.send(JSON.stringify({ type: 'StopSession', sessionId }));
+      }
+      recording = false;
+      document.getElementById('recordBtn').textContent = 'Start Recording';
+      document.getElementById('recordBtn').className = 'primary';
+      updateStatus('Connected', 'connected');
+    }
+
+    function showPartialResult(text) {
+      const el = document.getElementById('transcription');
+      let partial = el.querySelector('.partial-current');
+      if (!partial) {
+        partial = document.createElement('div');
+        partial.className = 'result partial partial-current';
+        el.appendChild(partial);
+      }
+      partial.textContent = '...' + text;
+    }
+
+    function showFinalResult(text) {
+      const el = document.getElementById('transcription');
+      const partial = el.querySelector('.partial-current');
+      if (partial) partial.remove();
+      const div = document.createElement('div');
+      div.className = 'result final';
+      div.textContent = text;
+      el.appendChild(div);
+    }
+
+    function showNLUResult(result) {
+      const card = document.getElementById('nluCard');
+      const el = document.getElementById('nluResults');
+      card.style.display = 'block';
+      let html = '';
+      if (result.intent) {
+        html += '<span class="entity-tag">Intent: ' + result.intent + '</span> ';
+      }
+      if (result.entities) {
+        for (const [type, values] of Object.entries(result.entities)) {
+          for (const v of (Array.isArray(values) ? values : [values])) {
+            html += '<span class="entity-tag">' + type + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v) + '</span> ';
+          }
+        }
+      }
+      if (result.similarity_score != null) {
+        html += '<div style="margin-top:0.5rem;font-size:0.85rem;color:#666">Confidence: ' + (result.similarity_score * 100).toFixed(1) + '%</div>';
+      }
+      el.innerHTML = html;
+    }
+  </script>
+</body>
+</html>

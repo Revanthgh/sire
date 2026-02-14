@@ -1,0 +1,56 @@
+version: '3.8'
+
+services:
+  # Duckling NLP entity extraction server
+  duckling:
+    image: rasa/duckling
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Python Speech Service
+  python-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "5000:5000"
+    environment:
+      - AZURE_APP_CONFIG_CONNECTION_STRING=${AZURE_APP_CONFIG_CONNECTION_STRING}
+      - AZURE_APP_CONFIG_LABEL=${AZURE_APP_CONFIG_LABEL:-local}
+      - DUCKLING_URL=http://duckling:8000
+    depends_on:
+      duckling:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # .NET Backend (VoiceHub SignalR)
+  backend:
+    build:
+      context: ./Backend
+      dockerfile: ../Dockerfile.backend
+    ports:
+      - "5152:5152"
+    environment:
+      - AZURE_APP_CONFIG_CONNECTION_STRING=${AZURE_APP_CONFIG_CONNECTION_STRING}
+      - AZURE_APP_CONFIG_LABEL=${AZURE_APP_CONFIG_LABEL:-local}
+      - PORT=5152
+    restart: unless-stopped
+
+  # Frontend
+  frontend:
+    build:
+      context: ./Frontend
+      dockerfile: ../Dockerfile.frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - BACKEND_URL=http://backend:5152
+    depends_on:
+      - backend
+    restart: unless-stopped

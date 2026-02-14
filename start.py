@@ -6,7 +6,25 @@ Usage: python start.py
 
 import sys
 import os
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    # Minimal fallback if python-dotenv is not installed
+    def load_dotenv(dotenv_path=None, **kwargs):
+        """Minimal dotenv fallback - reads .env file and sets environment variables."""
+        path = dotenv_path or os.path.join(os.getcwd(), '.env')
+        if not os.path.exists(path):
+            return False
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith('#') or '=' not in line:
+                    continue
+                key, _, value = line.partition('=')
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                os.environ.setdefault(key, value)
+        return True
 
 # Load .env file and map environment variables
 env_path = os.path.join(os.path.dirname(__file__), '.env')

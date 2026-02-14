@@ -1,0 +1,10 @@
+{
+  "name": "sire-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SIRE Voice AI Frontend - Speech Recognition & NLU Interface",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js"
+  }
+}

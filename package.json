@@ -1,0 +1,12 @@
+{
+  "name": "sire",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SIRE - Voice AI System with Speech Recognition, NLU, and Entity Extraction",
+  "scripts": {
+    "dev": "cd Frontend && npm run dev",
+    "build": "cd Frontend && npm run build",
+    "install:frontend": "cd Frontend && npm install",
+    "postinstall": "cd Frontend && npm install"
+  }
+}
